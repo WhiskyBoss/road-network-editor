@@ -1,0 +1,775 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>道路路網編輯器與最短路徑</title>
+<style>
+:root{--bg:#10161f;--panel:#182230;--panel2:#1f2d40;--ink:#e9f1f8;--mut:#9db4c6;--acc:#ffd34d;--grn:#37d67a;--red:#ff6b6b;--blu:#4db2ff;--line:#2b3f57}
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,-apple-system,"Noto Sans TC","PingFang TC","Microsoft JhengHei",sans-serif;background:var(--bg);color:var(--ink);line-height:1.55}
+header{padding:18px 16px 6px;max-width:1180px;margin:0 auto}
+h1{margin:0;font-size:1.5rem}
+h1 .en{color:var(--acc);font-size:1rem;font-weight:600}
+.sub{color:var(--mut);margin:6px 0 0;font-size:.94rem}
+main{max-width:1180px;margin:0 auto;padding:12px 16px 8px;display:grid;gap:14px}
+@media(min-width:920px){main{grid-template-columns:minmax(0,1.6fr) minmax(300px,1fr)}}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px}
+.card h2{margin:0 0 10px;font-size:1.02rem}
+canvas{display:block;width:100%;height:auto;border-radius:10px;background:#0c141f;touch-action:none;cursor:crosshair}
+.hint{color:var(--mut);font-size:.85rem;margin:8px 2px 0}
+.legend{display:flex;flex-wrap:wrap;gap:8px 16px;font-size:.85rem;color:var(--mut);margin-top:10px}
+.legend i{display:inline-block;width:22px;height:5px;border-radius:3px;vertical-align:middle;margin-right:6px}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:10px 0}
+.row .lab{color:var(--mut);font-size:.88rem;margin-right:2px}
+button{background:var(--panel2);color:var(--ink);border:1px solid var(--line);border-radius:9px;padding:8px 13px;font-size:.92rem;cursor:pointer}
+button:hover{border-color:var(--acc)}
+button.on{background:var(--acc);color:#33260a;border-color:var(--acc);font-weight:700}
+.chk{display:flex;gap:8px;align-items:center;font-size:.94rem;cursor:pointer}
+.chk input{width:18px;height:18px;accent-color:var(--acc)}
+.ctl{margin:12px 0}
+.ctl label{display:flex;justify-content:space-between;font-size:.92rem;margin-bottom:4px}
+.ctl label b{color:var(--acc);font-variant-numeric:tabular-nums}
+input[type=range]{width:100%;accent-color:var(--acc);height:28px}
+textarea{width:100%;min-height:92px;background:#0c141f;color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:9px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.78rem}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-top:12px}
+@media(max-width:560px){.stats{grid-template-columns:1fr 1fr}}
+.stat{background:var(--panel2);border:1px solid var(--line);border-radius:11px;padding:9px 11px}
+.stat .k{color:var(--mut);font-size:.78rem}
+.stat .v{font-size:1.22rem;font-weight:700;font-variant-numeric:tabular-nums}
+.stat .v small{font-size:.78rem;color:var(--mut);font-weight:400}
+#routeInfo{background:var(--panel2);border:1px solid var(--line);border-radius:11px;padding:11px 13px;font-size:.95rem;margin-top:12px}
+#routeInfo b{color:var(--acc)}
+#status{color:var(--acc);font-size:.88rem;min-height:1.3em;margin:8px 2px 0}
+.notes{font-size:.9rem;color:var(--mut)}
+.notes li{margin:4px 0}
+footer{max-width:1180px;margin:0 auto;padding:10px 16px 30px;color:var(--mut);font-size:.83rem;border-top:1px solid var(--line)}
+.tag{display:inline-block;background:#33260a;color:var(--acc);border:1px solid #6b521c;border-radius:999px;padding:1px 10px;font-size:.78rem;margin-left:8px;vertical-align:2px}
+</style>
+</head>
+<body>
+<header>
+<h1>道路路網編輯器與最短路徑 <span class="en">Road Network Editor</span><span class="tag">示範路網・非真實道路</span></h1>
+<p class="sub">在畫布上增刪節點與道路，設定道路等級（高速公路／幹道／巷道）與單行方向，再以 Dijkstra 與 A* 比較距離最短與時間最短路徑，並查看時間預算內的可達範圍（等時圈近似）。</p>
+</header>
+<main>
+<section class="card">
+<h2>路網畫布</h2>
+<canvas id="map" width="960" height="720" aria-label="道路路網編輯畫布"></canvas>
+<p class="hint">編輯範圍約 4.4 × 3.3 km。新增模式點空白處加節點、拖曳可移動節點；連接模式依序點兩個節點建道路；刪除模式點節點或道路刪除；起終點模式依序點選起點與終點。</p>
+<div class="legend" id="legend">
+<span><i style="background:#ff8c42"></i>高速公路 100 km/h</span>
+<span><i style="background:#ffd34d"></i>幹道 50 km/h</span>
+<span><i style="background:#7d93ab"></i>巷道 30 km/h</span>
+<span><i style="background:#37d67a"></i>最短路徑</span>
+<span>箭頭＝單行方向</span>
+</div>
+<div class="stats">
+<div class="stat"><div class="k">節點</div><div class="v" id="stNodes">–</div></div>
+<div class="stat"><div class="k">道路（邊）</div><div class="v" id="stEdges">–</div></div>
+<div class="stat"><div class="k">連通元件</div><div class="v" id="stComp">–</div></div>
+<div class="stat"><div class="k">道路總長</div><div class="v" id="stLen">–</div></div>
+</div>
+<div id="routeInfo">尚未選取起終點。</div>
+<p id="status" role="status"></p>
+</section>
+<section>
+<div class="card">
+<h2>編輯工具</h2>
+<div class="row" role="group" aria-label="編輯模式">
+<span class="lab">模式</span>
+<button id="modeAdd" class="on" type="button">新增節點</button>
+<button id="modeConnect" type="button">連接道路</button>
+<button id="modeDelete" type="button">刪除</button>
+<button id="modeRoute" type="button">選起終點</button>
+</div>
+<div class="row" role="group" aria-label="新道路等級">
+<span class="lab">新道路等級</span>
+<button id="clsHighway" type="button">高速公路</button>
+<button id="clsArterial" type="button">幹道</button>
+<button id="clsLocal" class="on" type="button">巷道</button>
+<label class="chk"><input type="checkbox" id="chkOneway"> 單行（先點→後點）</label>
+</div>
+<div class="row" role="group" aria-label="路徑權重">
+<span class="lab">最短路徑依</span>
+<button id="wDist" type="button">距離最短</button>
+<button id="wTime" class="on" type="button">時間最短</button>
+</div>
+<div class="row">
+<span class="lab">範例路網</span>
+<button id="btnGrid" type="button">城市格網</button>
+<button id="btnRiver" type="button">河流與橋樑</button>
+<button id="btnClear" type="button">清空</button>
+</div>
+</div>
+<div class="card" style="margin-top:14px">
+<h2>可達範圍（等時圈近似）</h2>
+<label class="chk"><input type="checkbox" id="chkIso"> 顯示時間預算內可達節點</label>
+<div class="ctl"><label>時間預算（自起點）<b id="valIso">5 分鐘</b></label>
+<input type="range" id="rngIso" min="1" max="30" step="1" value="5"></div>
+<p class="hint">以 Dijkstra 自起點擴散，標示累計行車時間在預算內的節點與道路；這是節點層級的近似，非連續等時圈。</p>
+</div>
+<div class="card" style="margin-top:14px">
+<h2>JSON 匯出／匯入</h2>
+<textarea id="ioText" aria-label="路網 JSON" placeholder="按「匯出 JSON」將目前路網寫到這裡；或貼上 JSON 後按「匯入 JSON」。"></textarea>
+<div class="row">
+<button id="btnExport" type="button">匯出 JSON</button>
+<button id="btnImport" type="button">匯入 JSON</button>
+</div>
+</div>
+<div class="card notes" style="margin-top:14px">
+<h2>模型說明</h2>
+<ul>
+<li>道路長度為節點間直線距離；行車時間 ＝ 長度 ÷ 等級速限（高速公路 100、幹道 50、巷道 30 km/h），未計紅綠燈、壅塞與轉彎延遲。</li>
+<li>Dijkstra 保證最佳解；A* 使用直線距離（時間模式除以最高速限）為啟發函數，結果成本相同但通常展開較少節點，兩者展開數會並列顯示。</li>
+<li>單行道路只允許箭頭方向通行；連通元件以忽略方向的連通性計算。</li>
+<li>範例路網為程式產生的示範資料，非任何真實城市道路。</li>
+</ul>
+</div>
+</section>
+</main>
+<footer>
+<p><strong>免責聲明：</strong>本網站為非營利教育用途，路網與速限皆為示範模型，計算結果僅供學習圖論與路徑演算法之用，不構成導航、交通規劃或任何專業建議。使用者應自行承擔使用本網站資訊的風險。</p>
+</footer>
+<script>
+"use strict";
+/* ================= 純函數核心（可測試） ================= */
+var SPEED_CLASSES = {
+  highway:  { label: "高速公路", kmh: 100, color: "#ff8c42", width: 6 },
+  arterial: { label: "幹道",     kmh: 50,  color: "#ffd34d", width: 4 },
+  local:    { label: "巷道",     kmh: 30,  color: "#7d93ab", width: 2.5 }
+};
+var MAX_SPEED_MS = 100 / 3.6; /* A* 時間啟發函數分母 */
+
+function createGraph(){ return { nodes: [], edges: [], nextNodeId: 1, nextEdgeId: 1 }; }
+function nodeById(g, id){
+  for (var i = 0; i < g.nodes.length; i++) if (g.nodes[i].id === id) return g.nodes[i];
+  return null;
+}
+function addNode(g, x, y){
+  var n = { id: g.nextNodeId++, x: x, y: y };
+  g.nodes.push(n);
+  return n;
+}
+/* 新增道路；自環、重複（同對節點）、未知節點、未知等級回傳 null */
+function addEdge(g, a, b, cls, oneway){
+  if (a === b) return null;
+  if (!nodeById(g, a) || !nodeById(g, b)) return null;
+  if (!SPEED_CLASSES[cls]) return null;
+  for (var i = 0; i < g.edges.length; i++){
+    var e = g.edges[i];
+    if ((e.a === a && e.b === b) || (e.a === b && e.b === a)) return null;
+  }
+  var edge = { id: g.nextEdgeId++, a: a, b: b, cls: cls, oneway: !!oneway };
+  g.edges.push(edge);
+  return edge;
+}
+function removeEdge(g, edgeId){
+  var before = g.edges.length;
+  g.edges = g.edges.filter(function(e){ return e.id !== edgeId; });
+  return g.edges.length < before;
+}
+function removeNode(g, nodeId){
+  if (!nodeById(g, nodeId)) return false;
+  g.nodes = g.nodes.filter(function(n){ return n.id !== nodeId; });
+  g.edges = g.edges.filter(function(e){ return e.a !== nodeId && e.b !== nodeId; });
+  return true;
+}
+function edgeLength(g, e){
+  var a = nodeById(g, e.a), b = nodeById(g, e.b);
+  if (!a || !b) return 0;
+  return Math.hypot(b.x - a.x, b.y - a.y);
+}
+function edgeTime(g, e){ /* 秒 */
+  return edgeLength(g, e) / (SPEED_CLASSES[e.cls].kmh / 3.6);
+}
+function edgeWeight(g, e, weight){
+  return weight === "time" ? edgeTime(g, e) : edgeLength(g, e);
+}
+/* 鄰接表：Map id -> [{to, edge}]，尊重單行方向 */
+function buildAdjacency(g){
+  var adj = new Map();
+  g.nodes.forEach(function(n){ adj.set(n.id, []); });
+  g.edges.forEach(function(e){
+    if (adj.has(e.a)) adj.get(e.a).push({ to: e.b, edge: e });
+    if (!e.oneway && adj.has(e.b)) adj.get(e.b).push({ to: e.a, edge: e });
+  });
+  return adj;
+}
+/* 二元堆積（key 小者先；tie 小者先） */
+function makeHeap(){
+  var items = [];
+  return {
+    size: function(){ return items.length; },
+    push: function(key, tie, id){
+      items.push({ key: key, tie: tie, id: id });
+      var i = items.length - 1;
+      while (i > 0){
+        var p = (i - 1) >> 1;
+        if (items[p].key < items[i].key ||
+            (items[p].key === items[i].key && items[p].tie <= items[i].tie)) break;
+        var t = items[p]; items[p] = items[i]; items[i] = t; i = p;
+      }
+    },
+    pop: function(){
+      var top = items[0], last = items.pop();
+      if (items.length){
+        items[0] = last;
+        var i = 0;
+        for (;;){
+          var l = i * 2 + 1, r = l + 1, m = i;
+          if (l < items.length && (items[l].key < items[m].key ||
+              (items[l].key === items[m].key && items[l].tie < items[m].tie))) m = l;
+          if (r < items.length && (items[r].key < items[m].key ||
+              (items[r].key === items[m].key && items[r].tie < items[m].tie))) m = r;
+          if (m === i) break;
+          var t = items[m]; items[m] = items[i]; items[i] = t; i = m;
+        }
+      }
+      return top;
+    }
+  };
+}
+/* Dijkstra / A* 共用搜尋。goal 為 null 時擴散全圖。
+   回傳 {dist:Map, prev:Map(id->前一節點id), visited:展開節點數} */
+function search(g, start, goal, weight, useHeuristic){
+  var dist = new Map(), prev = new Map(), done = new Set();
+  var result = { dist: dist, prev: prev, visited: 0 };
+  var startNode = nodeById(g, start);
+  if (!startNode) return result;
+  var goalNode = goal == null ? null : nodeById(g, goal);
+  if (goal != null && !goalNode) return result;
+  var adj = buildAdjacency(g);
+  function heuristic(id){
+    if (!useHeuristic || !goalNode) return 0;
+    var n = nodeById(g, id);
+    var d = Math.hypot(goalNode.x - n.x, goalNode.y - n.y);
+    return weight === "time" ? d / MAX_SPEED_MS : d;
+  }
+  var heap = makeHeap();
+  dist.set(start, 0);
+  heap.push(heuristic(start), heuristic(start), start);
+  while (heap.size()){
+    var cur = heap.pop(), id = cur.id;
+    if (done.has(id)) continue;
+    done.add(id);
+    result.visited++;
+    if (goal != null && id === goal) break;
+    var nbrs = adj.get(id) || [];
+    for (var i = 0; i < nbrs.length; i++){
+      var to = nbrs[i].to;
+      if (done.has(to)) continue;
+      var nd = dist.get(id) + edgeWeight(g, nbrs[i].edge, weight);
+      if (!dist.has(to) || nd < dist.get(to) - 1e-12){
+        dist.set(to, nd);
+        prev.set(to, id);
+        var h = heuristic(to);
+        heap.push(nd + h, h, to); /* tie: 啟發值小者先（偏向目標） */
+      }
+    }
+  }
+  return result;
+}
+function pathResult(g, start, goal, weight, useHeuristic){
+  if (!nodeById(g, start) || !nodeById(g, goal))
+    return { path: null, cost: Infinity, visited: 0 };
+  if (start === goal) return { path: [start], cost: 0, visited: 1 };
+  var r = search(g, start, goal, weight, useHeuristic);
+  if (!r.dist.has(goal))
+    return { path: null, cost: Infinity, visited: r.visited };
+  var path = [goal], cur = goal;
+  while (cur !== start){ cur = r.prev.get(cur); path.push(cur); }
+  path.reverse();
+  return { path: path, cost: r.dist.get(goal), visited: r.visited };
+}
+function dijkstra(g, start, goal, weight){ return pathResult(g, start, goal, weight, false); }
+function astar(g, start, goal, weight){ return pathResult(g, start, goal, weight, true); }
+/* 時間預算內可達節點：Map id -> 累計秒數 */
+function reachableWithin(g, start, budgetSec){
+  var out = new Map();
+  if (!nodeById(g, start)) return out;
+  var r = search(g, start, null, "time", false);
+  r.dist.forEach(function(d, id){ if (d <= budgetSec + 1e-9) out.set(id, d); });
+  return out;
+}
+/* 連通元件（忽略單行方向） */
+function components(g){
+  var adj = new Map();
+  g.nodes.forEach(function(n){ adj.set(n.id, []); });
+  g.edges.forEach(function(e){
+    if (adj.has(e.a)) adj.get(e.a).push(e.b);
+    if (adj.has(e.b)) adj.get(e.b).push(e.a);
+  });
+  var seen = new Set(), sizes = [];
+  g.nodes.forEach(function(n){
+    if (seen.has(n.id)) return;
+    var size = 0, stack = [n.id];
+    seen.add(n.id);
+    while (stack.length){
+      var id = stack.pop(); size++;
+      (adj.get(id) || []).forEach(function(to){
+        if (!seen.has(to)){ seen.add(to); stack.push(to); }
+      });
+    }
+    sizes.push(size);
+  });
+  sizes.sort(function(a, b){ return b - a; });
+  return { count: sizes.length, sizes: sizes };
+}
+function graphStats(g){
+  var total = 0, oneway = 0, byClass = { highway: 0, arterial: 0, local: 0 };
+  g.edges.forEach(function(e){
+    total += edgeLength(g, e);
+    if (e.oneway) oneway++;
+    byClass[e.cls]++;
+  });
+  return { nodes: g.nodes.length, edges: g.edges.length,
+           components: components(g).count, totalLengthM: total,
+           oneway: oneway, byClass: byClass };
+}
+/* 路徑總距離與總時間（沿 path 的邊加總） */
+function pathTotals(g, path){
+  if (!path || path.length < 2) return { distM: 0, timeSec: 0 };
+  var distM = 0, timeSec = 0;
+  for (var i = 0; i + 1 < path.length; i++){
+    for (var j = 0; j < g.edges.length; j++){
+      var e = g.edges[j];
+      if ((e.a === path[i] && e.b === path[i + 1]) ||
+          (e.b === path[i] && e.a === path[i + 1])){
+        distM += edgeLength(g, e); timeSec += edgeTime(g, e); break;
+      }
+    }
+  }
+  return { distM: distM, timeSec: timeSec };
+}
+function nearestNode(g, x, y, maxDist){
+  var best = null, bestD = maxDist == null ? Infinity : maxDist;
+  g.nodes.forEach(function(n){
+    var d = Math.hypot(n.x - x, n.y - y);
+    if (d <= bestD){ bestD = d; best = n; }
+  });
+  return best;
+}
+/* ---- 範例路網 ---- */
+function presetCityGrid(){
+  var g = createGraph(), cols = 8, rows = 6, sp = 500, ox = 450, oy = 400;
+  var ids = [];
+  for (var r = 0; r < rows; r++){
+    ids.push([]);
+    for (var c = 0; c < cols; c++)
+      ids[r].push(addNode(g, ox + c * sp, oy + r * sp).id);
+  }
+  for (r = 0; r < rows; r++){
+    for (c = 0; c + 1 < cols; c++){
+      var cls = r === rows - 1 ? "highway" : (r === 2 ? "arterial" : "local");
+      /* 兩條巷道列設為交替單行，示範單行限制 */
+      var oneway = cls === "local" && (r === 0 || r === 4) && c % 2 === 0;
+      if (oneway && r === 4) addEdge(g, ids[r][c + 1], ids[r][c], cls, true);
+      else addEdge(g, ids[r][c], ids[r][c + 1], cls, oneway);
+    }
+  }
+  for (c = 0; c < cols; c++)
+    for (r = 0; r + 1 < rows; r++)
+      addEdge(g, ids[r][c], ids[r + 1][c], c === 3 ? "arterial" : "local", false);
+  return { graph: g, start: ids[0][0], end: ids[rows - 1][cols - 1], river: false };
+}
+function presetRiver(){
+  var g = createGraph();
+  var rowsY = [400, 950, 1500, 2050, 2600];
+  function side(xs){
+    var ids = [];
+    for (var r = 0; r < rowsY.length; r++){
+      ids.push([]);
+      for (var c = 0; c < xs.length; c++) ids[r].push(addNode(g, xs[c], rowsY[r]).id);
+    }
+    for (r = 0; r < rowsY.length; r++)
+      for (c = 0; c + 1 < xs.length; c++)
+        addEdge(g, ids[r][c], ids[r][c + 1], r === 2 ? "arterial" : "local", false);
+    for (c = 0; c < xs.length; c++)
+      for (r = 0; r + 1 < rowsY.length; r++){
+        var inner = xs[0] < 2000 ? c === xs.length - 1 : c === 0;
+        addEdge(g, ids[r][c], ids[r + 1][c], inner ? "arterial" : "local", false);
+      }
+    return ids;
+  }
+  var L = side([400, 850, 1300, 1750]);
+  var R = side([2650, 3100, 3550, 4000]);
+  addEdge(g, L[0][3], R[0][0], "arterial", false);  /* 北橋：幹道 */
+  addEdge(g, L[4][3], R[4][0], "highway", false);   /* 南橋：高速公路 */
+  return { graph: g, start: L[0][0], end: R[4][3], river: true };
+}
+/* ---- JSON 匯出／匯入 ---- */
+function exportJSON(g){
+  return JSON.stringify({
+    version: 1,
+    nodes: g.nodes.map(function(n){ return { id: n.id, x: n.x, y: n.y }; }),
+    edges: g.edges.map(function(e){
+      return { id: e.id, a: e.a, b: e.b, cls: e.cls, oneway: !!e.oneway };
+    })
+  }, null, 2);
+}
+function importJSON(text){
+  var data;
+  try { data = JSON.parse(text); }
+  catch (e) { throw new Error("JSON 格式錯誤：" + e.message); }
+  if (!data || !Array.isArray(data.nodes) || !Array.isArray(data.edges))
+    throw new Error("缺少 nodes / edges 陣列");
+  var g = createGraph(), seen = new Set();
+  data.nodes.forEach(function(n){
+    if (!n || !isFinite(n.id) || !isFinite(n.x) || !isFinite(n.y))
+      throw new Error("節點資料不完整（需 id、x、y 數字）");
+    if (seen.has(n.id)) throw new Error("節點 id 重複：" + n.id);
+    seen.add(n.id);
+    g.nodes.push({ id: n.id, x: n.x, y: n.y });
+    if (n.id >= g.nextNodeId) g.nextNodeId = n.id + 1;
+  });
+  data.edges.forEach(function(e){
+    if (!e || !seen.has(e.a) || !seen.has(e.b))
+      throw new Error("道路參照了不存在的節點");
+    if (!SPEED_CLASSES[e.cls]) throw new Error("未知道路等級：" + e.cls);
+    if (e.a === e.b) throw new Error("道路不可為自環");
+    var id = isFinite(e.id) ? e.id : g.nextEdgeId;
+    g.edges.push({ id: id, a: e.a, b: e.b, cls: e.cls, oneway: !!e.oneway });
+    if (id >= g.nextEdgeId) g.nextEdgeId = id + 1;
+  });
+  return g;
+}
+/* ================= UI ================= */
+var WORLD = { w: 4400, h: 3300 };
+var state = {
+  graph: null, mode: "add", cls: "local", onewayNew: false,
+  weight: "time", startId: null, endId: null, routePick: "start",
+  pendingId: null, showRiver: false,
+  isoOn: false, isoBudgetMin: 5, reachable: null,
+  routeD: null, routeA: null
+};
+function $(id){ return document.getElementById(id); }
+function ctxOf(canvas){
+  if (!canvas || !canvas.getContext) return null;
+  try { return canvas.getContext("2d"); } catch (e) { return null; }
+}
+function view(){
+  var canvas = $("map");
+  var scale = Math.min(canvas.width / WORLD.w, canvas.height / WORLD.h);
+  return { scale: scale,
+           ox: (canvas.width - WORLD.w * scale) / 2,
+           oy: (canvas.height - WORLD.h * scale) / 2 };
+}
+function worldToScreen(x, y){
+  var v = view();
+  return { x: v.ox + x * v.scale, y: v.oy + y * v.scale };
+}
+function screenToWorld(sx, sy){
+  var v = view();
+  return { x: (sx - v.ox) / v.scale, y: (sy - v.oy) / v.scale };
+}
+function eventWorld(canvas, e){
+  var rect = canvas.getBoundingClientRect ? canvas.getBoundingClientRect() : null;
+  var w = (rect && rect.width) || canvas.width || 1;
+  var h = (rect && rect.height) || canvas.height || 1;
+  var sx = (e.clientX - (rect ? rect.left : 0)) / w * canvas.width;
+  var sy = (e.clientY - (rect ? rect.top : 0)) / h * canvas.height;
+  return screenToWorld(sx, sy);
+}
+function pickNode(p){
+  var tol = 18 / view().scale;
+  return nearestNode(state.graph, p.x, p.y, tol);
+}
+function pickEdge(p){
+  var tol = 11 / view().scale, best = null, bestD = tol;
+  state.graph.edges.forEach(function(e){
+    var a = nodeById(state.graph, e.a), b = nodeById(state.graph, e.b);
+    if (!a || !b) return;
+    var vx = b.x - a.x, vy = b.y - a.y, len2 = vx * vx + vy * vy || 1;
+    var t = Math.min(1, Math.max(0, ((p.x - a.x) * vx + (p.y - a.y) * vy) / len2));
+    var d = Math.hypot(p.x - (a.x + vx * t), p.y - (a.y + vy * t));
+    if (d <= bestD){ bestD = d; best = e; }
+  });
+  return best;
+}
+function setStatus(msg){ $("status").textContent = msg; }
+function fmtTime(sec){
+  if (!isFinite(sec)) return "—";
+  return sec < 90 ? Math.round(sec) + " 秒" : (sec / 60).toFixed(1) + " 分鐘";
+}
+function recompute(){
+  var g = state.graph, st = graphStats(g);
+  $("stNodes").textContent = st.nodes;
+  $("stEdges").textContent = st.edges;
+  $("stComp").textContent = st.components;
+  $("stLen").innerHTML = (st.totalLengthM / 1000).toFixed(1) + " <small>km</small>";
+  state.routeD = state.routeA = null;
+  if (state.startId != null && state.endId != null &&
+      nodeById(g, state.startId) && nodeById(g, state.endId)){
+    state.routeD = dijkstra(g, state.startId, state.endId, state.weight);
+    state.routeA = astar(g, state.startId, state.endId, state.weight);
+    if (state.routeD.path){
+      var tot = pathTotals(g, state.routeD.path);
+      $("routeInfo").innerHTML =
+        "起點 <b>#" + state.startId + "</b> → 終點 <b>#" + state.endId + "</b>（依"
+        + (state.weight === "time" ? "時間" : "距離") + "最佳化）<br>"
+        + "路徑距離 <b>" + (tot.distM / 1000).toFixed(2) + " km</b>，行車時間 <b>"
+        + fmtTime(tot.timeSec) + "</b>，經過 " + state.routeD.path.length + " 個節點<br>"
+        + "Dijkstra 展開 " + state.routeD.visited + " 個節點；A* 展開 "
+        + state.routeA.visited + " 個節點（成本相同）";
+    } else {
+      $("routeInfo").innerHTML =
+        "起點 <b>#" + state.startId + "</b> → 終點 <b>#" + state.endId
+        + "</b>：<b>無法到達</b>（路網不連通，或受單行方向限制）。";
+    }
+  } else {
+    $("routeInfo").textContent = state.startId != null
+      ? "已選起點 #" + state.startId + "，請在「選起終點」模式點選終點。"
+      : "尚未選取起終點（切到「選起終點」模式點選兩個節點）。";
+  }
+  state.reachable = (state.isoOn && state.startId != null)
+    ? reachableWithin(g, state.startId, state.isoBudgetMin * 60) : null;
+  render();
+}
+function render(){
+  var canvas = $("map"), ctx = ctxOf(canvas);
+  if (!ctx) return;
+  var g = state.graph;
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.fillStyle = "#0c141f"; ctx.fillRect(0, 0, canvas.width, canvas.height);
+  if (state.showRiver){
+    var r1 = worldToScreen(1950, 0), r2 = worldToScreen(2450, WORLD.h);
+    ctx.fillStyle = "rgba(43,108,176,0.55)";
+    ctx.fillRect(r1.x, 0, r2.x - r1.x, canvas.height);
+    ctx.fillStyle = "rgba(190,225,255,0.9)";
+    ctx.font = "bold 17px system-ui"; ctx.textAlign = "center";
+    ctx.save();
+    ctx.translate((r1.x + r2.x) / 2, canvas.height / 2);
+    ctx.rotate(-Math.PI / 2);
+    ctx.fillText("河 流", 0, 6);
+    ctx.restore();
+  }
+  /* 可達範圍底色 */
+  if (state.reachable){
+    state.reachable.forEach(function(_, id){
+      var n = nodeById(g, id);
+      if (!n) return;
+      var s = worldToScreen(n.x, n.y);
+      ctx.fillStyle = "rgba(77,178,255,0.20)";
+      ctx.beginPath(); ctx.arc(s.x, s.y, 30, 0, Math.PI * 2); ctx.fill();
+    });
+  }
+  /* 道路 */
+  g.edges.forEach(function(e){
+    var a = nodeById(g, e.a), b = nodeById(g, e.b);
+    if (!a || !b) return;
+    var sa = worldToScreen(a.x, a.y), sb = worldToScreen(b.x, b.y);
+    var cls = SPEED_CLASSES[e.cls];
+    var inIso = state.reachable && state.reachable.has(e.a) && state.reachable.has(e.b);
+    ctx.strokeStyle = inIso ? "#4db2ff" : cls.color;
+    ctx.lineWidth = cls.width;
+    ctx.lineCap = "round";
+    ctx.beginPath(); ctx.moveTo(sa.x, sa.y); ctx.lineTo(sb.x, sb.y); ctx.stroke();
+    if (e.oneway){
+      var mx = (sa.x + sb.x) / 2, my = (sa.y + sb.y) / 2;
+      var ang = Math.atan2(sb.y - sa.y, sb.x - sa.x);
+      ctx.fillStyle = "#ffffff";
+      ctx.beginPath();
+      ctx.moveTo(mx + Math.cos(ang) * 9, my + Math.sin(ang) * 9);
+      ctx.lineTo(mx + Math.cos(ang + 2.5) * 8, my + Math.sin(ang + 2.5) * 8);
+      ctx.lineTo(mx + Math.cos(ang - 2.5) * 8, my + Math.sin(ang - 2.5) * 8);
+      ctx.closePath(); ctx.fill();
+    }
+  });
+  /* 最短路徑 */
+  if (state.routeD && state.routeD.path && state.routeD.path.length > 1){
+    ctx.strokeStyle = "rgba(255,255,255,0.9)"; ctx.lineWidth = 9; ctx.lineJoin = "round";
+    ctx.beginPath();
+    state.routeD.path.forEach(function(id, i){
+      var n = nodeById(g, id), s = worldToScreen(n.x, n.y);
+      if (i === 0) ctx.moveTo(s.x, s.y); else ctx.lineTo(s.x, s.y);
+    });
+    ctx.stroke();
+    ctx.strokeStyle = "#37d67a"; ctx.lineWidth = 5;
+    ctx.beginPath();
+    state.routeD.path.forEach(function(id, i){
+      var n = nodeById(g, id), s = worldToScreen(n.x, n.y);
+      if (i === 0) ctx.moveTo(s.x, s.y); else ctx.lineTo(s.x, s.y);
+    });
+    ctx.stroke();
+  }
+  /* 節點 */
+  g.nodes.forEach(function(n){
+    var s = worldToScreen(n.x, n.y);
+    var isStart = n.id === state.startId, isEnd = n.id === state.endId;
+    var isPending = n.id === state.pendingId;
+    ctx.fillStyle = isStart ? "#37d67a" : isEnd ? "#ff6b6b" : "#e9f1f8";
+    ctx.strokeStyle = isPending ? "#ffd34d" : "#0c141f";
+    ctx.lineWidth = isPending ? 3.5 : 1.5;
+    ctx.beginPath();
+    ctx.arc(s.x, s.y, isStart || isEnd ? 10 : 6, 0, Math.PI * 2);
+    ctx.fill(); ctx.stroke();
+    if (isStart || isEnd){
+      ctx.fillStyle = "#0c141f"; ctx.font = "bold 11px system-ui"; ctx.textAlign = "center";
+      ctx.fillText(isStart ? "起" : "終", s.x, s.y + 4);
+    }
+  });
+}
+function loadPreset(p, name){
+  state.graph = p.graph;
+  state.startId = p.start; state.endId = p.end;
+  state.showRiver = !!p.river;
+  state.pendingId = null; state.routePick = "start";
+  setStatus("已載入範例路網：" + name + "（示範資料，非真實道路）。");
+  recompute();
+}
+function setMode(mode){
+  state.mode = mode; state.pendingId = null;
+  [["modeAdd","add"],["modeConnect","connect"],["modeDelete","delete"],["modeRoute","route"]]
+    .forEach(function(pair){ $(pair[0]).classList.toggle("on", pair[1] === mode); });
+  var hints = {
+    add: "新增模式：點空白處加節點，拖曳節點可移動。",
+    connect: "連接模式：依序點兩個節點，以目前等級建立道路。",
+    delete: "刪除模式：點節點（連同其道路）或點道路刪除。",
+    route: "起終點模式：依序點選起點與終點。"
+  };
+  setStatus(hints[mode]);
+  render();
+}
+function setCls(cls){
+  state.cls = cls;
+  [["clsHighway","highway"],["clsArterial","arterial"],["clsLocal","local"]]
+    .forEach(function(pair){ $(pair[0]).classList.toggle("on", pair[1] === cls); });
+}
+function setWeight(w){
+  state.weight = w;
+  $("wDist").classList.toggle("on", w === "dist");
+  $("wTime").classList.toggle("on", w === "time");
+  recompute();
+}
+function bindUI(){
+  var map = $("map"), dragNode = null;
+  map.addEventListener("pointerdown", function(e){
+    var p = eventWorld(map, e), g = state.graph, n = pickNode(p);
+    if (state.mode === "add"){
+      if (n){ dragNode = n; }
+      else {
+        var created = addNode(g,
+          Math.min(WORLD.w, Math.max(0, p.x)), Math.min(WORLD.h, Math.max(0, p.y)));
+        dragNode = created;
+        setStatus("已新增節點 #" + created.id + "。");
+        recompute();
+      }
+    } else if (state.mode === "connect"){
+      if (!n){ state.pendingId = null; render(); return; }
+      if (state.pendingId == null){
+        state.pendingId = n.id;
+        setStatus("已選節點 #" + n.id + "，再點第二個節點建立"
+          + SPEED_CLASSES[state.cls].label + (state.onewayNew ? "（單行）" : "") + "。");
+        render();
+      } else {
+        var edge = addEdge(g, state.pendingId, n.id, state.cls, state.onewayNew);
+        setStatus(edge
+          ? "已建立道路 #" + state.pendingId + " → #" + n.id + "（"
+            + SPEED_CLASSES[state.cls].label + (state.onewayNew ? "，單行" : "，雙向") + "）。"
+          : "無法建立：同一對節點已有道路，或點到同一節點。");
+        state.pendingId = null;
+        recompute();
+      }
+    } else if (state.mode === "delete"){
+      if (n){
+        if (state.startId === n.id) state.startId = null;
+        if (state.endId === n.id) state.endId = null;
+        removeNode(g, n.id);
+        setStatus("已刪除節點 #" + n.id + " 及其道路。");
+      } else {
+        var ed = pickEdge(p);
+        if (ed){ removeEdge(g, ed.id); setStatus("已刪除道路 #" + ed.a + "–#" + ed.b + "。"); }
+        else setStatus("刪除模式：請點節點或道路。");
+      }
+      recompute();
+    } else if (state.mode === "route"){
+      if (!n){ setStatus("起終點模式：請點選節點。"); return; }
+      if (state.routePick === "start"){
+        state.startId = n.id; state.routePick = "end";
+        setStatus("起點設為 #" + n.id + "，再點終點。");
+      } else {
+        state.endId = n.id; state.routePick = "start";
+        setStatus("終點設為 #" + n.id + "。");
+      }
+      recompute();
+    }
+  });
+  map.addEventListener("pointermove", function(e){
+    if (!dragNode) return;
+    var p = eventWorld(map, e);
+    dragNode.x = Math.min(WORLD.w, Math.max(0, p.x));
+    dragNode.y = Math.min(WORLD.h, Math.max(0, p.y));
+    recompute();
+  });
+  map.addEventListener("pointerup", function(){ dragNode = null; });
+  map.addEventListener("pointerleave", function(){ dragNode = null; });
+  $("modeAdd").addEventListener("click", function(){ setMode("add"); });
+  $("modeConnect").addEventListener("click", function(){ setMode("connect"); });
+  $("modeDelete").addEventListener("click", function(){ setMode("delete"); });
+  $("modeRoute").addEventListener("click", function(){ setMode("route"); });
+  $("clsHighway").addEventListener("click", function(){ setCls("highway"); });
+  $("clsArterial").addEventListener("click", function(){ setCls("arterial"); });
+  $("clsLocal").addEventListener("click", function(){ setCls("local"); });
+  $("chkOneway").addEventListener("change", function(e){ state.onewayNew = !!e.target.checked; });
+  $("wDist").addEventListener("click", function(){ setWeight("dist"); });
+  $("wTime").addEventListener("click", function(){ setWeight("time"); });
+  $("btnGrid").addEventListener("click", function(){ loadPreset(presetCityGrid(), "城市格網"); });
+  $("btnRiver").addEventListener("click", function(){ loadPreset(presetRiver(), "河流與橋樑"); });
+  $("btnClear").addEventListener("click", function(){
+    state.graph = createGraph();
+    state.startId = state.endId = state.pendingId = null;
+    state.showRiver = false;
+    setStatus("已清空路網。切到「新增節點」開始建立。");
+    recompute();
+  });
+  $("chkIso").addEventListener("change", function(e){
+    state.isoOn = !!e.target.checked;
+    recompute();
+    if (state.isoOn)
+      setStatus(state.reachable
+        ? "時間預算 " + state.isoBudgetMin + " 分鐘內可達 " + state.reachable.size + " 個節點。"
+        : "請先選取起點，才能顯示可達範圍。");
+  });
+  $("rngIso").addEventListener("input", function(e){
+    state.isoBudgetMin = Number(e.target.value);
+    $("valIso").textContent = state.isoBudgetMin + " 分鐘";
+    recompute();
+  });
+  $("btnExport").addEventListener("click", function(){
+    $("ioText").value = exportJSON(state.graph);
+    setStatus("已匯出 " + state.graph.nodes.length + " 個節點、"
+      + state.graph.edges.length + " 條道路的 JSON。");
+  });
+  $("btnImport").addEventListener("click", function(){
+    try {
+      var g = importJSON($("ioText").value);
+      state.graph = g;
+      state.startId = g.nodes.length ? g.nodes[0].id : null;
+      state.endId = g.nodes.length > 1 ? g.nodes[g.nodes.length - 1].id : null;
+      state.pendingId = null; state.showRiver = false; state.routePick = "start";
+      setStatus("匯入成功：" + g.nodes.length + " 個節點、" + g.edges.length + " 條道路。");
+      recompute();
+    } catch (err) {
+      setStatus("匯入失敗：" + err.message + "（路網未變更）");
+    }
+  });
+}
+loadPreset(presetRiver(), "河流與橋樑");
+bindUI();
+
+window.__app = {
+  SPEED_CLASSES: SPEED_CLASSES, WORLD: WORLD,
+  createGraph: createGraph, nodeById: nodeById, addNode: addNode, addEdge: addEdge,
+  removeNode: removeNode, removeEdge: removeEdge,
+  edgeLength: edgeLength, edgeTime: edgeTime, buildAdjacency: buildAdjacency,
+  dijkstra: dijkstra, astar: astar, reachableWithin: reachableWithin,
+  components: components, graphStats: graphStats, pathTotals: pathTotals,
+  nearestNode: nearestNode, presetCityGrid: presetCityGrid, presetRiver: presetRiver,
+  exportJSON: exportJSON, importJSON: importJSON,
+  worldToScreen: worldToScreen, screenToWorld: screenToWorld,
+  getState: function(){ return state; }, recompute: recompute
+};
+</script>
+</body>
+</html>
